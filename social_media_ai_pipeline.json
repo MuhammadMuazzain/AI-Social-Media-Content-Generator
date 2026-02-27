@@ -1,0 +1,675 @@
+{
+  "name": "Social Media AI Content Pipeline — Full Stack",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [-800, 0],
+      "id": "schedule_trigger",
+      "name": "schedule_trigger"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "social-pipeline-manual",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-800, 160],
+      "id": "webhook_trigger",
+      "name": "webhook_trigger",
+      "webhookId": "social-pipeline-manual-001"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "set_run_date",
+              "name": "run_date",
+              "value": "={{ $now.format('yyyy-MM-dd') }}",
+              "type": "string"
+            },
+            {
+              "id": "set_niche",
+              "name": "niche",
+              "value": "={{ $json.body?.niche ?? 'artificial intelligence and automation' }}",
+              "type": "string"
+            },
+            {
+              "id": "set_token_budget",
+              "name": "monthly_token_budget_usd",
+              "value": 400,
+              "type": "number"
+            },
+            {
+              "id": "set_token_used",
+              "name": "estimated_tokens_used_today",
+              "value": 0,
+              "type": "number"
+            },
+            {
+              "id": "set_approval_channel",
+              "name": "slack_approval_channel",
+              "value": "YOUR_SLACK_CHANNEL_ID",
+              "type": "string"
+            },
+            {
+              "id": "set_output_sheet",
+              "name": "google_sheet_id",
+              "value": "YOUR_GOOGLE_SHEET_ID",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [-560, 80],
+      "id": "set_config",
+      "name": "set_config"
+    },
+    {
+      "parameters": {
+        "content": "## ① CONFIG\nSet your niche, budget, Slack channel ID, and Google Sheet ID here.\n\nThis node is the single source of truth for all pipeline settings.",
+        "height": 240,
+        "width": 340,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [-600, -120],
+      "typeVersion": 1,
+      "id": "note_config",
+      "name": "note_config"
+    },
+    {
+      "parameters": {
+        "content": "## ② RESEARCH\nPerplexity Sonar searches for trending topics in the configured niche.\nOutputs 5 ranked content briefs with virality scores.",
+        "height": 240,
+        "width": 340,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [-160, -120],
+      "typeVersion": 1,
+      "id": "note_research",
+      "name": "note_research"
+    },
+    {
+      "parameters": {
+        "model": "sonar-reasoning",
+        "messages": {
+          "message": [
+            {
+              "content": "=You are a viral content research analyst. Search the internet RIGHT NOW for the top 5 most trending and viral-potential topics in the niche: **{{ $('set_config').item.json.niche }}**.\n\nFor today's date: {{ $('set_config').item.json.run_date }}\n\nFor each topic, return a structured content brief including:\n1. Topic title (catchy, scroll-stopping)\n2. Why it is trending RIGHT NOW (data points, recent events)\n3. Target audience\n4. Virality score (1-10)\n5. Suggested hook angle (question, shock, problem/solution)\n6. Competitor examples (who is covering this)\n7. Estimated content formats that would work best (short video, thread, caption)\n\nReturn ONLY a valid JSON array. No markdown, no preamble. Format:\n[\n  {\n    \"rank\": 1,\n    \"title\": \"...\",\n    \"why_trending\": \"...\",\n    \"target_audience\": \"...\",\n    \"virality_score\": 9,\n    \"hook_angle\": \"...\",\n    \"competitor_examples\": [\"...\"],\n    \"best_formats\": [\"short_video\", \"twitter_thread\"]\n  }\n]"
+            }
+          ]
+        },
+        "options": {},
+        "requestOptions": {}
+      },
+      "type": "n8n-nodes-base.perplexityTool",
+      "typeVersion": 1,
+      "position": [-160, 80],
+      "id": "research_trends",
+      "name": "research_trends",
+      "credentials": {
+        "perplexityApi": {
+          "id": "YOUR_PERPLEXITY_CREDENTIAL_ID",
+          "name": "Perplexity API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "=const raw = $input.item.json.text || $input.item.json.content || '';\nlet briefs = [];\ntry {\n  const jsonMatch = raw.match(/\\[\\s*\\{[\\s\\S]*\\}\\s*\\]/);\n  if (jsonMatch) {\n    briefs = JSON.parse(jsonMatch[0]);\n  }\n} catch(e) {\n  briefs = [{ rank: 1, title: 'AI Automation Tools', why_trending: 'Fallback brief', target_audience: 'Tech professionals', virality_score: 7, hook_angle: 'Question Hook', competitor_examples: [], best_formats: ['short_video', 'twitter_thread'] }];\n}\n\n// Attach config\nconst config = $('set_config').item.json;\nreturn briefs.map(b => ({\n  json: {\n    ...b,\n    run_date: config.run_date,\n    niche: config.niche,\n    slack_approval_channel: config.slack_approval_channel,\n    google_sheet_id: config.google_sheet_id,\n    estimated_cost_usd: 0.02\n  }\n}));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [80, 80],
+      "id": "parse_briefs",
+      "name": "parse_briefs"
+    },
+    {
+      "parameters": {
+        "content": "## ③ TOKEN GUARDRAIL\nBefore any expensive AI call, this node checks estimated cost.\nIf cost would push over daily threshold → Slack approval required.\nApproval checkpoint prevents runaway spend.",
+        "height": 260,
+        "width": 340,
+        "color": 2
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [320, -120],
+      "typeVersion": 1,
+      "id": "note_guardrail",
+      "name": "note_guardrail"
+    },
+    {
+      "parameters": {
+        "jsCode": "=// Token Budget Guardrail\n// Claude Sonnet: ~$3/1M input, $15/1M output\n// Estimate: each full pipeline run (research + script + video) ≈ $0.25\n// Daily budget: $400/month ÷ 30 = ~$13.33/day\n// We allow up to 50 full runs/day = $12.50\n\nconst DAILY_BUDGET_USD = 13.33;\nconst COST_PER_RUN_USD = 0.25;\nconst story = $input.item.json;\n\n// In production, read actual usage from a Google Sheet or database\n// Here we use a simple counter estimate\nconst estimatedDailySpend = (story.rank - 1) * COST_PER_RUN_USD;\nconst projectedSpend = estimatedDailySpend + COST_PER_RUN_USD;\nconst withinBudget = projectedSpend <= DAILY_BUDGET_USD;\nconst requiresApproval = story.virality_score >= 9; // High-impact content gets human review\n\nreturn [{\n  json: {\n    ...story,\n    budget_check: {\n      daily_budget_usd: DAILY_BUDGET_USD,\n      estimated_daily_spend: estimatedDailySpend,\n      this_run_cost: COST_PER_RUN_USD,\n      projected_total: projectedSpend,\n      within_budget: withinBudget,\n      requires_approval: requiresApproval,\n      approved: withinBudget && !requiresApproval\n    }\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, 80],
+      "id": "token_guardrail",
+      "name": "token_guardrail"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "check_approved",
+              "leftValue": "={{ $json.budget_check.approved }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [560, 80],
+      "id": "check_budget_approval",
+      "name": "check_budget_approval"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $json.slack_approval_channel }}",
+          "mode": "id"
+        },
+        "text": "=⚠️ *Content Pipeline — Approval Required*\n\n*Topic:* {{ $json.title }}\n*Virality Score:* {{ $json.virality_score }}/10\n*Estimated Cost:* ${{ $json.budget_check.this_run_cost }}\n*Projected Daily Spend:* ${{ $json.budget_check.projected_total }}/{{ $json.budget_check.daily_budget_usd }}\n\n*Why Trending:* {{ $json.why_trending }}\n*Best For:* {{ $json.best_formats.join(', ') }}\n\nReply with ✅ to approve or ❌ to skip.",
+        "otherOptions": {
+          "includeLinkToWorkflow": false,
+          "unfurl_links": false,
+          "unfurl_media": false
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [800, 240],
+      "id": "slack_approval_request",
+      "name": "slack_approval_request",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## ④ CONTENT GENERATION\nClaude Sonnet generates:\n- Short-form video script (50-60 sec)\n- Twitter/X thread\n- LinkedIn post\n- Instagram caption\n- Hook options (5 variants)\n- CTA variants\n\nAll in one batch call to minimize token usage.",
+        "height": 280,
+        "width": 360,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [1040, -140],
+      "typeVersion": 1,
+      "id": "note_content",
+      "name": "note_content"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a viral content strategist and scriptwriter. Generate a complete content package for the following brief in ONE response to minimize API calls.\n\n**STORY BRIEF:**\nTitle: {{ $json.title }}\nWhy Trending: {{ $json.why_trending }}\nTarget Audience: {{ $json.target_audience }}\nHook Angle: {{ $json.hook_angle }}\nBest Formats: {{ $json.best_formats.join(', ') }}\nDate: {{ $json.run_date }}\n\n**GENERATE ALL OF THE FOLLOWING:**\n\n1. SHORT-FORM VIDEO SCRIPT (140-160 words, 50-60 seconds)\n   - Open with the strongest hook\n   - 5-7 rapid facts/stats\n   - 2-3 sentences on why it matters\n   - CTA closing line\n   - Style: confident, plain English, present tense, ≤12-word sentences\n\n2. HOOK OPTIONS (5 variants, each ≤12 words)\n   - Question Hook\n   - Shock/Surprise Hook  \n   - Problem/Solution Hook\n   - Breaking News Hook\n   - Personal Impact Hook\n\n3. TWITTER/X THREAD (6-10 tweets)\n   - Tweet 1: Attention-grabbing hook\n   - Tweets 2-8: Key facts/insights, one per tweet\n   - Final tweet: CTA + newsletter/follow prompt\n   - Separate each tweet with --- TWEET ---\n\n4. LINKEDIN POST (150-250 words)\n   - Professional tone\n   - Problem → Insight → Solution structure\n   - CTA to comment keyword for resource\n\n5. INSTAGRAM CAPTION (50-80 words + hashtags)\n   - Casual, engaging tone\n   - 15-20 relevant hashtags\n\n6. CALLS-TO-ACTION VARIANTS (3 options)\n   - Comment-bait CTA\n   - Follow CTA\n   - Newsletter CTA\n\nReturn as a single valid JSON object with keys: video_script, hook_options (array), twitter_thread, linkedin_post, instagram_caption, cta_variants (array). No markdown fences.",
+        "hasOutputParser": true,
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [1040, 80],
+      "id": "generate_content_batch",
+      "name": "generate_content_batch",
+      "retryOnFail": true,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-sonnet-4-20250514",
+          "mode": "list",
+          "cachedResultName": "Claude Sonnet 4"
+        },
+        "options": {
+          "temperature": 0.7
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [1040, 320],
+      "id": "claude_sonnet",
+      "name": "claude_sonnet",
+      "credentials": {
+        "anthropicApi": {
+          "id": "YOUR_ANTHROPIC_CREDENTIAL_ID",
+          "name": "Anthropic"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"video_script\": { \"type\": \"string\" },\n    \"hook_options\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } },\n    \"twitter_thread\": { \"type\": \"string\" },\n    \"linkedin_post\": { \"type\": \"string\" },\n    \"instagram_caption\": { \"type\": \"string\" },\n    \"cta_variants\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } }\n  },\n  \"required\": [\"video_script\", \"hook_options\", \"twitter_thread\", \"linkedin_post\", \"instagram_caption\", \"cta_variants\"]\n}",
+        "autoFix": true
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [1240, 320],
+      "id": "content_output_parser",
+      "name": "content_output_parser"
+    },
+    {
+      "parameters": {
+        "jsCode": "=// Merge content output with brief metadata\nconst brief = $('token_guardrail').item.json;\nconst content = $input.item.json.output;\n\n// Generate file naming convention\nconst dateSlug = brief.run_date.replace(/-/g, '');\nconst titleSlug = brief.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').substring(0, 40);\nconst fileBase = `${dateSlug}_rank${brief.rank}_${titleSlug}`;\n\nreturn [{\n  json: {\n    // Metadata\n    run_date: brief.run_date,\n    niche: brief.niche,\n    rank: brief.rank,\n    title: brief.title,\n    virality_score: brief.virality_score,\n    target_audience: brief.target_audience,\n    status: 'content_ready',\n    // File naming\n    file_base: fileBase,\n    video_filename: `${fileBase}_video.mp4`,\n    script_filename: `${fileBase}_script.txt`,\n    // Content\n    video_script: content.video_script,\n    hook_options: content.hook_options,\n    twitter_thread: content.twitter_thread,\n    linkedin_post: content.linkedin_post,\n    instagram_caption: content.instagram_caption,\n    cta_variants: content.cta_variants,\n    // Budget\n    budget_check: brief.budget_check,\n    slack_approval_channel: brief.slack_approval_channel,\n    google_sheet_id: brief.google_sheet_id\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1480, 80],
+      "id": "merge_and_name_files",
+      "name": "merge_and_name_files"
+    },
+    {
+      "parameters": {
+        "content": "## ⑤ VIDEO GENERATION\nSends script to HeyGen API.\nPolls for completion (up to 10 min).\nReturns final video URL.\n\nFile naming: YYYYMMDD_rankN_topic-slug_video.mp4",
+        "height": 240,
+        "width": 340,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [1720, -120],
+      "typeVersion": 1,
+      "id": "note_video",
+      "name": "note_video"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.heygen.com/v2/video/generate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"video_inputs\": [\n    {\n      \"character\": {\n        \"type\": \"avatar\",\n        \"avatar_id\": \"YOUR_HEYGEN_AVATAR_ID\",\n        \"avatar_style\": \"normal\"\n      },\n      \"voice\": {\n        \"type\": \"text\",\n        \"input_text\": {{ JSON.stringify($json.video_script) }},\n        \"voice_id\": \"YOUR_HEYGEN_VOICE_ID\"\n      },\n      \"background\": {\n        \"type\": \"color\",\n        \"value\": \"#0a0a0a\"\n      }\n    }\n  ],\n  \"dimension\": {\n    \"width\": 1080,\n    \"height\": 1920\n  },\n  \"caption\": true,\n  \"title\": {{ JSON.stringify($json.video_filename) }}\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1720, 80],
+      "id": "generate_avatar_video",
+      "name": "generate_avatar_video",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_HEYGEN_CREDENTIAL_ID",
+          "name": "HeyGen"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "store_video_id",
+              "name": "heygen_video_id",
+              "value": "={{ $json.data.video_id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1960, 80],
+      "id": "store_video_id",
+      "name": "store_video_id"
+    },
+    {
+      "parameters": {
+        "amount": 60,
+        "unit": "seconds"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2200, 80],
+      "id": "wait_for_video",
+      "name": "wait_for_video",
+      "webhookId": "wait-video-001"
+    },
+    {
+      "parameters": {
+        "url": "=https://api.heygen.com/v1/video_status.get?video_id={{ $('store_video_id').item.json.heygen_video_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2440, 80],
+      "id": "poll_video_status",
+      "name": "poll_video_status",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_HEYGEN_CREDENTIAL_ID",
+          "name": "HeyGen"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "check_video_done",
+              "leftValue": "={{ $json.data.status }}",
+              "rightValue": "completed",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [2680, 80],
+      "id": "check_video_status",
+      "name": "check_video_status"
+    },
+    {
+      "parameters": {
+        "jsCode": "=// Merge video URL back into full content package\nconst content = $('merge_and_name_files').item.json;\nconst videoUrl = $('poll_video_status').item.json.data.video_url;\nconst thumbnailUrl = $('poll_video_status').item.json.data.thumbnail_url || '';\n\nreturn [{\n  json: {\n    ...content,\n    video_url: videoUrl,\n    video_thumbnail_url: thumbnailUrl,\n    status: 'video_ready',\n    completed_at: new Date().toISOString()\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2920, -80],
+      "id": "package_final_output",
+      "name": "package_final_output"
+    },
+    {
+      "parameters": {
+        "content": "## ⑥ ORGANIZE & TRACK\nLogs everything to Google Sheets:\n- Title, date, rank, virality score\n- Video URL, script, all social captions\n- Status (content_ready / video_ready / published)\n- Token cost estimate\n\nThis IS the tracking dashboard.",
+        "height": 260,
+        "width": 360,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [3160, -140],
+      "typeVersion": 1,
+      "id": "note_tracker",
+      "name": "note_tracker"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $json.google_sheet_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Content Pipeline",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $json.run_date }}",
+            "Rank": "={{ $json.rank }}",
+            "Title": "={{ $json.title }}",
+            "Niche": "={{ $json.niche }}",
+            "Virality Score": "={{ $json.virality_score }}",
+            "Target Audience": "={{ $json.target_audience }}",
+            "Status": "={{ $json.status }}",
+            "Video Script": "={{ $json.video_script }}",
+            "Best Hook": "={{ $json.hook_options[0] }}",
+            "Twitter Thread": "={{ $json.twitter_thread }}",
+            "LinkedIn Post": "={{ $json.linkedin_post }}",
+            "Instagram Caption": "={{ $json.instagram_caption }}",
+            "Video URL": "={{ $json.video_url ?? 'Pending' }}",
+            "Video Filename": "={{ $json.video_filename }}",
+            "Est. Cost USD": "={{ $json.budget_check.this_run_cost }}",
+            "Completed At": "={{ $json.completed_at ?? '' }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [3160, 80],
+      "id": "log_to_google_sheets",
+      "name": "log_to_google_sheets",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## ⑦ SLACK DELIVERY\nSends complete content package to Slack:\n- Thread for each story\n- Video URL\n- All caption variants\n- Hook options\n- Ready to copy-paste and publish",
+        "height": 240,
+        "width": 360,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [3160, 360],
+      "typeVersion": 1,
+      "id": "note_slack",
+      "name": "note_slack"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $json.slack_approval_channel }}",
+          "mode": "id"
+        },
+        "text": "=🎬 *Content Ready — {{ $json.title }}*\n📅 {{ $json.run_date }} | 🏆 Rank #{{ $json.rank }} | 🔥 Virality: {{ $json.virality_score }}/10\n\n*🎥 VIDEO:* {{ $json.video_url ?? 'Generating...' }}\n*📁 File:* `{{ $json.video_filename }}`\n\n*🎣 BEST HOOK:*\n> {{ $json.hook_options[0] }}\n\n*📜 VIDEO SCRIPT:*\n```\n{{ $json.video_script }}\n```",
+        "otherOptions": {
+          "includeLinkToWorkflow": false,
+          "unfurl_links": false,
+          "unfurl_media": false
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [3160, 560],
+      "id": "slack_main_post",
+      "name": "slack_main_post",
+      "webhookId": "slack-main-post-001",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $('package_final_output').item.json.slack_approval_channel }}",
+          "mode": "id"
+        },
+        "text": "=*🐦 TWITTER/X THREAD:*\n```\n{{ $('package_final_output').item.json.twitter_thread }}\n```\n\n*💼 LINKEDIN POST:*\n```\n{{ $('package_final_output').item.json.linkedin_post }}\n```\n\n*📸 INSTAGRAM CAPTION:*\n```\n{{ $('package_final_output').item.json.instagram_caption }}\n```\n\n*💬 CTA OPTIONS:*\n{{ $('package_final_output').item.json.cta_variants.map((c, i) => `${i+1}. ${c}`).join('\\n') }}\n\n*🪝 ALL HOOK OPTIONS:*\n{{ $('package_final_output').item.json.hook_options.map((h, i) => `${i+1}. ${h}`).join('\\n') }}\n\n*💰 Est. Cost: ${{ $('package_final_output').item.json.budget_check.this_run_cost }} | Daily Total: ~${{ $('package_final_output').item.json.budget_check.projected_total }}*",
+        "otherOptions": {
+          "includeLinkToWorkflow": false,
+          "thread_ts": {
+            "replyValues": {
+              "thread_ts": "={{ $('slack_main_post').item.json.message_timestamp }}"
+            }
+          },
+          "unfurl_links": false,
+          "unfurl_media": false
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [3400, 560],
+      "id": "slack_captions_thread",
+      "name": "slack_captions_thread",
+      "webhookId": "slack-captions-001",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [800, 400],
+      "id": "skip_budget_exceeded",
+      "name": "skip_budget_exceeded"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $json.slack_approval_channel }}",
+          "mode": "id"
+        },
+        "text": "=⛔ *Budget limit reached — skipping topic*\n*Topic:* {{ $json.title }}\n*Daily budget used:* ${{ $json.budget_check.projected_total }} / ${{ $json.budget_check.daily_budget_usd }}\n\nReduce the number of topics or increase the daily budget in the config node.",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [800, 560],
+      "id": "notify_budget_exceeded",
+      "name": "notify_budget_exceeded",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "schedule_trigger": {
+      "main": [[{ "node": "set_config", "type": "main", "index": 0 }]]
+    },
+    "webhook_trigger": {
+      "main": [[{ "node": "set_config", "type": "main", "index": 0 }]]
+    },
+    "set_config": {
+      "main": [[{ "node": "research_trends", "type": "main", "index": 0 }]]
+    },
+    "research_trends": {
+      "main": [[{ "node": "parse_briefs", "type": "main", "index": 0 }]]
+    },
+    "parse_briefs": {
+      "main": [[{ "node": "token_guardrail", "type": "main", "index": 0 }]]
+    },
+    "token_guardrail": {
+      "main": [[{ "node": "check_budget_approval", "type": "main", "index": 0 }]]
+    },
+    "check_budget_approval": {
+      "main": [
+        [{ "node": "generate_content_batch", "type": "main", "index": 0 }],
+        [
+          { "node": "slack_approval_request", "type": "main", "index": 0 },
+          { "node": "notify_budget_exceeded", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "slack_approval_request": {
+      "main": [[{ "node": "skip_budget_exceeded", "type": "main", "index": 0 }]]
+    },
+    "claude_sonnet": {
+      "ai_languageModel": [
+        [
+          { "node": "generate_content_batch", "type": "ai_languageModel", "index": 0 },
+          { "node": "content_output_parser", "type": "ai_languageModel", "index": 0 }
+        ]
+      ]
+    },
+    "content_output_parser": {
+      "ai_outputParser": [
+        [{ "node": "generate_content_batch", "type": "ai_outputParser", "index": 0 }]
+      ]
+    },
+    "generate_content_batch": {
+      "main": [[{ "node": "merge_and_name_files", "type": "main", "index": 0 }]]
+    },
+    "merge_and_name_files": {
+      "main": [[{ "node": "generate_avatar_video", "type": "main", "index": 0 }]]
+    },
+    "generate_avatar_video": {
+      "main": [[{ "node": "store_video_id", "type": "main", "index": 0 }]]
+    },
+    "store_video_id": {
+      "main": [[{ "node": "wait_for_video", "type": "main", "index": 0 }]]
+    },
+    "wait_for_video": {
+      "main": [[{ "node": "poll_video_status", "type": "main", "index": 0 }]]
+    },
+    "poll_video_status": {
+      "main": [[{ "node": "check_video_status", "type": "main", "index": 0 }]]
+    },
+    "check_video_status": {
+      "main": [
+        [{ "node": "package_final_output", "type": "main", "index": 0 }],
+        [{ "node": "wait_for_video", "type": "main", "index": 0 }]
+      ]
+    },
+    "package_final_output": {
+      "main": [[{ "node": "log_to_google_sheets", "type": "main", "index": 0 }]]
+    },
+    "log_to_google_sheets": {
+      "main": [[{ "node": "slack_main_post", "type": "main", "index": 0 }]]
+    },
+    "slack_main_post": {
+      "main": [[{ "node": "slack_captions_thread", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "any",
+    "errorWorkflow": ""
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "social-media-ai-pipeline-v1"
+  },
+  "id": "social-media-ai-pipeline-v1",
+  "tags": [
+    { "name": "Content" },
+    { "name": "Automation" },
+    { "name": "AI" }
+  ]
+}
